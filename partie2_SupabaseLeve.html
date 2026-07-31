@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+    <link rel="stylesheet"
+    href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+
+  <meta charset="UTF-8">
+  <title>WebSIG — Suivi de l'avancement du Levé</title>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 40px;
+      background-color: #f5f5f5;
+    }
+    #map{
+      height:600px;
+      margin-top:20px;
+      border-radius:8px;
+    }
+    h1 { color: #2c3e50; }
+    h2 { color: #2c3e50; margin-top: 40px; }
+    .lien-retour {
+      display: inline-block;
+      margin-bottom: 20px;
+      color: #2c3e50;
+      text-decoration: none;
+      font-weight: bold;
+    }
+    .lien-retour:hover { text-decoration: underline; }
+
+    #avancement {
+      background: white;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+      margin-top: 20px;
+    }
+
+    .legende-groupe {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+      margin-bottom: 15px;
+    }
+
+    .legende-item { font-size: 14px; color: #2c3e50; }
+
+    .swatch {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border-radius: 3px;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+
+    .badge-statut {
+      padding: 4px 10px;
+      border-radius: 12px;
+      color: white;
+      font-size: 12px;
+      font-weight: bold;
+    }
+
+    .progress-bar-bg {
+      background: #ecf0f1;
+      border-radius: 6px;
+      height: 18px;
+      width: 100%;
+      overflow: hidden;
+      margin-top: 6px;
+    }
+
+    .progress-bar-fill {
+      background: #27ae60;
+      height: 100%;
+      transition: width .3s;
+    }
+
+    .progress-bar-fill.leve {
+      background: #2980b9;
+    }
+
+    #erreur { color: #c0392b; font-weight: bold; }
+
+    select.select-statut {
+      padding: 5px 10px;
+      border-radius: 12px;
+      border: none;
+      color: white;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    select.select-statut option { color: #2c3e50; background: white; }
+
+    input.champ-longueur-leve {
+      width: 90px;
+      padding: 5px 8px;
+      border-radius: 5px;
+      border: 1px solid #ccc;
+      text-align: right;
+      font-size: 13px;
+    }
+    input.champ-longueur-leve:invalid {
+      border-color: #c0392b;
+    }
+
+    .actions-groupe {
+      margin-top: 15px;
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .btn-action {
+      padding: 8px 16px;
+      font-size: 14px;
+      border-radius: 5px;
+      border: none;
+      cursor: pointer;
+      color: white;
+    }
+    .btn-telecharger { background: #2c3e50; }
+    .btn-reinitialiser { background: #c0392b; }
+
+    #tableTroncons {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 15px;
+      background: white;
+    }
+    #tableTroncons th {
+      background: #2c3e50;
+      color: white;
+      padding: 10px;
+      text-align: center;
+    }
+    #tableTroncons td {
+      border: 1px solid #ddd;
+      padding: 8px;
+      text-align: center;
+    }
+    #tableTroncons tr:nth-child(even) { background: #f5f5f5; }
+    #tableTroncons tr:hover { background: #ffeaa7; cursor: pointer; }
+  </style>
+</head>
+<body>
+
+  <a class="lien-retour" href="index_1acceuil.html">← Retour à l'accueil</a>
+
+  <h1>Suivi de l'avancement des travaux du Levé</h1>
+  <p>Tronçons de la ligne THT découpés selon les 3 zones du Maroc (Zone I / Zone II / Zone III).</p>
+
+  <div id="map"></div>
+
+  <h2>Tronçons THT</h2>
+
+  <div id="avancement">
+
+    <div class="legende-groupe">
+      <label>
+        <input type="checkbox" id="toggleTroncons" checked>
+        Afficher les tronçons sur la carte
+      </label>
+      <span class="legende-item"><span class="swatch" style="background:#95a5a6"></span>Non commencé</span>
+      <span class="legende-item"><span class="swatch" style="background:#f39c12"></span>En cours</span>
+      <span class="legende-item"><span class="swatch" style="background:#27ae60"></span>Terminé</span>
+    </div>
+
+    <div id="statsGlobales">
+      <p>Chargement des tronçons...</p>
+    </div>
+
+    <table id="tableTroncons">
+      <thead>
+        <tr>
+          <th>Zone</th>
+          <th>Longueur totale (km)</th>
+          <th>Longueur levée (km)</th>
+          <th>Statut</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <div class="actions-groupe">
+      <button class="btn-action btn-telecharger" id="btnTelecharger">💾 Télécharger une sauvegarde (.geojson)</button>
+      <button class="btn-action btn-reinitialiser" id="btnReinitialiser">🔄 Recharger depuis la base</button>
+    </div>
+    <p style="font-size:13px;color:#777;margin-top:8px;">
+      Les statuts et longueurs levées sont enregistrés directement dans la base de données Supabase :
+      chaque changement est visible immédiatement par tous les visiteurs de cette page.
+    </p>
+
+  </div>
+
+  <script>
+    // ============================================================
+    // CONFIGURATION
+    // ============================================================
+    const CONFIG = {
+      // Bande THT affichée en fond de carte pour situer les tronçons (fichier local, optionnel)
+      fichierBande: 'data/BANDE THT.geojson',
+
+      supabaseUrl: 'https://yinixmnuqwuewbozqygs.supabase.co',
+      supabaseAnonKey: 'sb_publishable_RR6ZvARt_7EpfPhHF4xMRg_qJFpFR9I',
+      supabaseTable: 'troncons'
+    };
+
+    // Couleurs associées à chaque statut d'avancement
+    const COULEURS_STATUT = {
+      'Non commence': '#95a5a6',
+      'En cours':      '#f39c12',
+      'Termine':       '#27ae60'
+    };
+
+    let troncons = null;
+    let coucheTroncons = null;
+    let coucheBande = null;
+    const couchesParId = new Map(); // id Supabase -> layer Leaflet, pour restyler individuellement
+
+    const toggleTroncons = document.getElementById('toggleTroncons');
+    const statsGlobales = document.getElementById('statsGlobales');
+    const btnTelecharger = document.getElementById('btnTelecharger');
+    const btnReinitialiser = document.getElementById('btnReinitialiser');
+
+    // Envoie le nouveau statut à Supabase pour qu'il soit visible par tout le monde
+    async function mettreAJourStatutSupabase(id, nouveauStatut) {
+      const url = `${CONFIG.supabaseUrl}/rest/v1/${CONFIG.supabaseTable}?id=eq.${id}`;
+      const res = await fetch(url, {
+        method: 'PATCH',
+        headers: {
+          'apikey': CONFIG.supabaseAnonKey,
+          'Authorization': `Bearer ${CONFIG.supabaseAnonKey}`,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=minimal'
+        },
+        body: JSON.stringify({ statut: nouveauStatut })
+      });
+      if (!res.ok) {
+        throw new Error("Échec de l'enregistrement du statut (code " + res.status + ")");
+      }
+    }
+
+    // Envoie la nouvelle longueur levée (en mètres) à Supabase
+    async function mettreAJourLongueurLeveeSupabase(id, nouvelleValeurMetres) {
+      const url = `${CONFIG.supabaseUrl}/rest/v1/${CONFIG.supabaseTable}?id=eq.${id}`;
+      const res = await fetch(url, {
+        method: 'PATCH',
+        headers: {
+          'apikey': CONFIG.supabaseAnonKey,
+          'Authorization': `Bearer ${CONFIG.supabaseAnonKey}`,
+          'Content-Type': 'application/json',
+          'Prefer': 'return=minimal'
+        },
+        body: JSON.stringify({ longueur_leve: nouvelleValeurMetres })
+      });
+      if (!res.ok) {
+        throw new Error("Échec de l'enregistrement de la longueur levée (code " + res.status + ")");
+      }
+    }
+
+    function normaliser(texte) {
+      if (!texte) return '';
+      return texte
+        .toString()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .trim()
+        .toUpperCase();
+    }
+
+    function normaliserStatut(statut) {
+      const n = normaliser(statut);
+      if (n === 'TERMINE') return 'Termine';
+      if (n === 'EN COURS') return 'En cours';
+      return 'Non commence';
+    }
+
+    const map = L.map('map').setView([29.7, -9.7], 6);
+
+    L.tileLayer(
+      'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+      { maxZoom: 19, attribution: '© OpenStreetMap' }
+    ).addTo(map);
+
+    // Charge la bande THT en fond de carte (facultatif, ne bloque rien si absent)
+    async function chargerBande() {
+      try {
+        const res = await fetch(encodeURI(CONFIG.fichierBande));
+        if (!res.ok) return;
+        const bande = await res.json();
+        coucheBande = L.geoJSON(bande, {
+          style: { color: '#7f8c8d', weight: 1, dashArray: '4' }
+        }).addTo(map);
+      } catch (e) {
+        console.warn("Bande THT non chargée : " + e.message);
+      }
+    }
+
+    function styleTroncon(feature) {
+      const statut = normaliserStatut(feature.properties.Statut);
+      return { color: COULEURS_STATUT[statut], weight: 6, opacity: 0.9 };
+    }
+
+    // La valeur stockée (Longueur / Longueur_Leve) est en MÈTRES -> on convertit en km pour l'affichage
+    function obtenirLongueurKm(feature) {
+      const val = feature.properties?.Longueur;
+      if (val !== undefined && val !== null && val !== "") {
+        return Number(val) / 1000;
+      }
+      try {
+        return turf.length(feature, { units: 'kilometers' });
+      } catch (e) {
+        return 0;
+      }
+    }
+
+    function obtenirLongueurLeveeKm(feature) {
+      const val = feature.properties?.Longueur_Leve;
+      if (val === undefined || val === null || val === "") return 0;
+      return Number(val) / 1000;
+    }
+
+    async function chargerTroncons() {
+      try {
+        const url = `${CONFIG.supabaseUrl}/rest/v1/${CONFIG.supabaseTable}?select=*`;
+        const res = await fetch(url, {
+          headers: {
+            'apikey': CONFIG.supabaseAnonKey,
+            'Authorization': `Bearer ${CONFIG.supabaseAnonKey}`
+          }
+        });
+
+        if (!res.ok) {
+          statsGlobales.innerHTML =
+            '<p id="erreur">❌ Impossible de contacter Supabase (code ' + res.status + '). ' +
+            'Vérifie CONFIG.supabaseUrl et CONFIG.supabaseAnonKey.</p>';
+          return;
+        }
+
+        const lignes = await res.json();
+
+        // Transforme les lignes de la base en FeatureCollection GeoJSON classique
+        troncons = {
+          type: 'FeatureCollection',
+          features: lignes.map(ligne => ({
+            type: 'Feature',
+            geometry: typeof ligne.geometrie === 'string' ? JSON.parse(ligne.geometrie) : ligne.geometrie,
+            properties: {
+              id: ligne.id,       // clé primaire Supabase, utilisée pour les mises à jour
+              fid: ligne.fid,
+              ZONE: ligne.zone,
+              Longueur: ligne.longueur,
+              Longueur_Leve: ligne.longueur_leve,
+              Statut: ligne.statut
+            }
+          }))
+        };
+
+        coucheTroncons = L.geoJSON(troncons, {
+          style: styleTroncon,
+          onEachFeature: (feature, layer) => {
+            couchesParId.set(feature.properties.id, layer);
+            actualiserPopup(feature, layer);
+          }
+        }).addTo(map);
+
+        map.fitBounds(coucheTroncons.getBounds());
+
+        afficherStatsEtTableTroncons();
+
+      } catch (err) {
+        console.warn("Erreur de chargement des tronçons : " + err.message);
+        statsGlobales.innerHTML =
+          '<p id="erreur">❌ Erreur de connexion à Supabase : ' + err.message + '</p>';
+      }
+    }
+
+    function actualiserPopup(feature, layer) {
+      const p = feature.properties;
+      const statut = normaliserStatut(p.Statut);
+      const longueurKm = obtenirLongueurKm(feature);
+      const leveeKm = obtenirLongueurLeveeKm(feature);
+      layer.bindPopup(
+        `<strong>Zone :</strong> ${p.ZONE ?? ''}<br>` +
+        `<strong>Longueur totale :</strong> ${longueurKm.toFixed(2)} km<br>` +
+        `<strong>Longueur levée :</strong> ${leveeKm.toFixed(2)} km<br>` +
+        `<strong>Statut :</strong> ${statut}`
+      );
+    }
+
+    function afficherStatsEtTableTroncons() {
+      if (!troncons) return;
+
+      const tbody = document.querySelector('#tableTroncons tbody');
+      tbody.innerHTML = '';
+
+      let longueurTotale = 0;
+      let longueurTerminee = 0;
+      let longueurEnCours = 0;
+      let longueurLeveeTotale = 0;
+
+      const features = troncons.features
+        .slice()
+        .sort((a, b) => String(a.properties.ZONE ?? '').localeCompare(String(b.properties.ZONE ?? '')));
+
+      features.forEach(f => {
+        const p = f.properties;
+        const statut = normaliserStatut(p.Statut);
+        const longueurKm = obtenirLongueurKm(f);
+        const leveeKm = obtenirLongueurLeveeKm(f);
+        const id = f.properties.id;
+
+        longueurTotale += longueurKm;
+        longueurLeveeTotale += leveeKm;
+        if (statut === 'Termine') longueurTerminee += longueurKm;
+        if (statut === 'En cours') longueurEnCours += longueurKm;
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td>${p.ZONE ?? ''}</td>
+          <td>${longueurKm.toFixed(2)}</td>
+          <td></td>
+          <td></td>
+        `;
+
+        // ---- Champ éditable : Longueur levée (km) ----
+        const inputLevee = document.createElement('input');
+        inputLevee.type = 'number';
+        inputLevee.className = 'champ-longueur-leve';
+        inputLevee.min = '0';
+        inputLevee.max = longueurKm.toFixed(3);
+        inputLevee.step = '0.001';
+        inputLevee.value = leveeKm.toFixed(3);
+
+        inputLevee.addEventListener('click', (e) => e.stopPropagation());
+        inputLevee.addEventListener('change', async () => {
+          let valeurKm = parseFloat(inputLevee.value);
+          if (isNaN(valeurKm) || valeurKm < 0) valeurKm = 0;
+          if (valeurKm > longueurKm) valeurKm = longueurKm; // ne peut pas dépasser la longueur totale
+          inputLevee.value = valeurKm.toFixed(3);
+
+          const valeurMetres = Math.round(valeurKm * 1000);
+          inputLevee.disabled = true;
+
+          try {
+            await mettreAJourLongueurLeveeSupabase(id, valeurMetres);
+            f.properties.Longueur_Leve = valeurMetres;
+
+            const layer = couchesParId.get(id);
+            if (layer) actualiserPopup(f, layer);
+
+            afficherStatsEtTableTroncons(); // recalcule les totaux + barres de progression
+
+          } catch (err) {
+            alert("Impossible d'enregistrer la longueur levée : " + err.message);
+          } finally {
+            inputLevee.disabled = false;
+          }
+        });
+
+        tr.children[2].appendChild(inputLevee);
+
+        // ---- Menu déroulant : Statut ----
+        const select = document.createElement('select');
+        select.className = 'select-statut';
+        select.style.background = COULEURS_STATUT[statut];
+        ['Non commence', 'En cours', 'Termine'].forEach(valeur => {
+          const option = document.createElement('option');
+          option.value = valeur;
+          option.textContent = valeur === 'Non commence' ? 'Non commencé' : valeur === 'Termine' ? 'Terminé' : valeur;
+          if (valeur === statut) option.selected = true;
+          select.appendChild(option);
+        });
+
+        select.addEventListener('click', (e) => e.stopPropagation());
+        select.addEventListener('change', async () => {
+          const nouveauStatut = select.value;
+          const ancienStatut = f.properties.Statut;
+          select.disabled = true;
+
+          try {
+            await mettreAJourStatutSupabase(id, nouveauStatut);
+            f.properties.Statut = nouveauStatut;
+            select.style.background = COULEURS_STATUT[nouveauStatut];
+
+            const layer = couchesParId.get(id);
+            if (layer) {
+              layer.setStyle(styleTroncon(f));
+              actualiserPopup(f, layer);
+            }
+
+            afficherStatsEtTableTroncons();
+
+          } catch (err) {
+            alert("Impossible d'enregistrer le changement : " + err.message);
+            select.value = ancienStatut;
+          } finally {
+            select.disabled = false;
+          }
+        });
+
+        tr.children[3].appendChild(select);
+
+        tr.addEventListener('click', () => {
+          const layer = L.geoJSON(f);
+          map.fitBounds(layer.getBounds());
+        });
+        tbody.appendChild(tr);
+      });
+
+      const pourcentageStatut = longueurTotale > 0 ? (longueurTerminee / longueurTotale * 100) : 0;
+      const pourcentageLeve = longueurTotale > 0 ? (longueurLeveeTotale / longueurTotale * 100) : 0;
+
+      statsGlobales.innerHTML = `
+        <p>
+          <strong>Longueur totale de la ligne THT :</strong> ${longueurTotale.toFixed(2)} km
+          &nbsp;—&nbsp; <strong>Terminé (statut) :</strong> ${longueurTerminee.toFixed(2)} km (${pourcentageStatut.toFixed(1)}%)
+          &nbsp;—&nbsp; <strong>En cours :</strong> ${longueurEnCours.toFixed(2)} km
+        </p>
+        <div class="progress-bar-bg">
+          <div class="progress-bar-fill" style="width:${pourcentageStatut.toFixed(1)}%"></div>
+        </div>
+
+        <p style="margin-top:14px;">
+          <strong>Longueur levée :</strong> ${longueurLeveeTotale.toFixed(2)} km sur ${longueurTotale.toFixed(2)} km
+          (${pourcentageLeve.toFixed(1)}%)
+        </p>
+        <div class="progress-bar-bg">
+          <div class="progress-bar-fill leve" style="width:${pourcentageLeve.toFixed(1)}%"></div>
+        </div>
+      `;
+    }
+
+    toggleTroncons.addEventListener('change', (e) => {
+      if (!coucheTroncons) return;
+      if (e.target.checked) {
+        coucheTroncons.addTo(map);
+      } else {
+        map.removeLayer(coucheTroncons);
+      }
+    });
+
+    // Télécharge une copie de troncons.geojson (sauvegarde locale, optionnelle)
+    btnTelecharger.addEventListener('click', () => {
+      if (!troncons) return;
+      const blob = new Blob([JSON.stringify(troncons, null, 2)], { type: 'application/geo+json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'troncons.geojson';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    // Recharge les données fraîches depuis Supabase (utile si quelqu'un d'autre vient de modifier un statut)
+    btnReinitialiser.addEventListener('click', () => {
+      couchesParId.clear();
+      if (coucheTroncons) map.removeLayer(coucheTroncons);
+      chargerTroncons();
+    });
+
+    chargerBande();
+    chargerTroncons();
+  </script>
+
+</body>
+</html>

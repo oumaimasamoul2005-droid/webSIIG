@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+    <link rel="stylesheet"
+    href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/@turf/turf@6/turf.min.js"></script>
+
+  <meta charset="UTF-8">
+  <title>WebSIG — Titres Fonciers</title>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 40px;
+      background-color: #f5f5f5;
+    }
+    #map{
+    height:600px;
+    margin-top:20px;
+    border-radius:8px;
+}
+    h1 {
+      color: #2c3e50;
+    }
+    .lien-retour {
+      display: inline-block;
+      margin-bottom: 20px;
+      color: #2c3e50;
+      text-decoration: none;
+      font-weight: bold;
+    }
+    .lien-retour:hover {
+      text-decoration: underline;
+    }
+    #selecteurs {
+      background: white;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+      display: flex;
+      gap: 15px;
+      flex-wrap: wrap;
+    }
+    select {
+      padding: 8px 12px;
+      font-size: 14px;
+      border-radius: 5px;
+      border: 1px solid #ccc;
+      min-width: 220px;
+    }
+    select:disabled {
+      background-color: #eee;
+      color: #999;
+    }
+    #resultat {
+      margin-top: 20px;
+      padding: 15px;
+      background: white;
+      border-radius: 8px;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.15);
+    }
+    #erreur {
+      color: #c0392b;
+      font-weight: bold;
+    }
+    #tableTitres{
+    width:100%;
+    border-collapse:collapse;
+    margin-top:20px;
+    background:white;
+}
+
+#tableTitres th{
+    background:#2c3e50;
+    color:white;
+    padding:10px;
+    text-align:center;
+}
+
+#tableTitres td{
+    border:1px solid #ddd;
+    padding:8px;
+    text-align:center;
+}
+
+#tableTitres tr:nth-child(even){
+    background:#f5f5f5;
+}
+
+#tableTitres tr:hover{
+    background:#ffeaa7;
+    cursor:pointer;
+}
+  </style>
+</head>
+<body>
+
+  <a class="lien-retour" href="index_1acceuil.html">← Retour à l'accueil</a>
+
+  <h1>WebSIG — Titres Fonciers</h1>
+
+  <div id="selecteurs">
+    <select id="select-region" disabled>
+      <option value="">-- Chargement des régions... --</option>
+    </select>
+
+    <select id="select-province" disabled>
+      <option value="">-- Choisir une province --</option>
+    </select>
+
+    <select id="select-commune" disabled>
+      <option value="">-- Choisir une commune --</option>
+    </select>
+  </div>
+  <div id="recherche" style="margin-top:15px; background:white; padding:15px; border-radius:8px; box-shadow:0 1px 4px rgba(0,0,0,0.15);">
+  <input type="text" id="inputRecherche" placeholder="Rechercher par numéro de titre..." 
+         style="padding:8px 12px; font-size:14px; border-radius:5px; border:1px solid #ccc; min-width:280px;">
+  <button id="btnRecherche" style="padding:8px 16px; font-size:14px; border-radius:5px; border:none; background:#2c3e50; color:white; cursor:pointer;">
+    Rechercher
+  </button>
+  <span id="rechercheMessage" style="margin-left:10px; color:#c0392b;"></span>
+</div>
+
+  <div id="resultat">
+    <p>Sélectionnez une région, puis une province, puis une commune.</p>
+  </div>
+  <div id="map"></div>
+  <h2>Titres fonciers intersectant la bande THT</h2>
+  <p id="nbTitres"><strong>Nombre total des titres : 0</strong></p>
+
+<table id="tableTitres" border="1" style="width:100%;border-collapse:collapse">
+<thead>
+<tr>
+<th>Nature</th>
+<th>Num</th>
+<th>Indice</th>
+<th>Mappe</th>
+<th>Surf_Adop</th>
+<th>Nb_Bornes</th>
+</tr>
+</thead>
+
+<tbody></tbody>
+</table>
+
+  <script>
+    // ============================================================
+    // CONFIGURATION - à adapter selon tes fichiers et noms de champs réels
+    // ============================================================
+    const CONFIG = {
+      fichierRegions:   'data/REGION.geojson',
+      fichierProvinces: 'data/PROVINCES.geojson',
+      fichierCommunes:  'data/COMMUNES.geojson',
+
+      fichierBande:  'data/BANDE THT.geojson',
+
+      // Les titres fonciers sont répartis sur plusieurs fichiers régionaux.
+      // On charge et fusionne tous ces fichiers en une seule collection "titres".
+      fichiersTitres: [
+        'data/AGADIIR.geojson',
+        'data/CHICHAWA.geojson',
+        'data/GUELIMIME.geojson',
+        'data/INZGANE.geojson',
+        'data/LAAYOUNE.geojson',
+        'data/MARRAKESHSYBA.geojson',
+        'data/TIZNIIT.geojson'
+      ],
+
+      champId:  'ISO',
+      champNom: 'nom_fr',
+
+      // Champ dans la couche Titres qui contient le nom de la commune
+      // -> issu de la jointure spatiale QGIS avec COMMUNES.geojson,
+      //    le champ récupéré s'appelle 'nom_fr' (pas 'COMMUNE')
+      champCommuneTitres: 'nom_fr'
+    };
+
+    let dataRegions = null;
+    let dataProvinces = null;
+    let dataCommunes = null;
+    let bande = null;
+    let titres = null; // FeatureCollection fusionnée de tous les fichiers de titres
+
+    let coucheBande = null;
+    let coucheTitres = null;
+    let coucheCommunes = null;
+    let titreSelectionne = null;
+
+    const selectRegion   = document.getElementById('select-region');
+    const selectProvince = document.getElementById('select-province');
+    const selectCommune  = document.getElementById('select-commune');
+    const resultat        = document.getElementById('resultat');
+    const inputRecherche = document.getElementById('inputRecherche');
+    const btnRecherche = document.getElementById('btnRecherche');
+    const rechercheMessage = document.getElementById('rechercheMessage');
+
+    function codeParent(isoValue, nbSegments) {
+      return isoValue.split('-').slice(0, nbSegments).join('-');
+    }
+
+    // Normalise un texte pour comparaison fiable (accents, casse, espaces)
+    function normaliser(texte) {
+      if (!texte) return '';
+      return texte
+        .toString()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // retire les accents
+        .trim()
+        .toUpperCase();
+    }
+
+    const map = L.map('map').setView([29.7, -9.7], 8);
+
+    L.tileLayer(
+   'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+   {
+    maxZoom:19,
+    attribution:'© OpenStreetMap'
+}).addTo(map);
+
+    // Charge un fichier GeoJSON, ajoute le nom de la source (utile pour le debug),
+    // et renvoie ses features. Si le fichier est introuvable, renvoie un tableau vide
+    // et signale l'erreur au lieu de bloquer tout le chargement.
+    async function chargerGeojsonTitres(chemin) {
+      try {
+        const res = await fetch(encodeURI(chemin));
+        if (!res.ok) {
+          console.warn("Fichier de titres introuvable : " + chemin);
+          return [];
+        }
+        const geojson = await res.json();
+        return geojson.features || [];
+      } catch (err) {
+        console.warn("Erreur de lecture pour " + chemin + " : " + err.message);
+        return [];
+      }
+    }
+
+    async function chargerDonnees() {
+      try {
+        const [resR, resP, resC, resB] = await Promise.all([
+          fetch(encodeURI(CONFIG.fichierRegions)),
+          fetch(encodeURI(CONFIG.fichierProvinces)),
+          fetch(encodeURI(CONFIG.fichierCommunes)),
+          fetch(encodeURI(CONFIG.fichierBande)),
+        ]);
+
+        const verifs = [
+          { res: resR, nom: CONFIG.fichierRegions },
+          { res: resP, nom: CONFIG.fichierProvinces },
+          { res: resC, nom: CONFIG.fichierCommunes },
+          { res: resB, nom: CONFIG.fichierBande },
+        ];
+        const enEchec = verifs.filter(v => !v.res.ok);
+        if (enEchec.length > 0) {
+          const noms = enEchec.map(v => v.nom).join(', ');
+          throw new Error("Fichier(s) introuvable(s) : " + noms + ". Vérifiez le nom exact et le dossier 'data/'.");
+        }
+
+        dataRegions   = await resR.json();
+        dataProvinces = await resP.json();
+        dataCommunes  = await resC.json();
+        bande = await resB.json();
+
+        // Chargement + fusion de tous les fichiers de titres régionaux
+        const listesFeatures = await Promise.all(
+          CONFIG.fichiersTitres.map(chemin => chargerGeojsonTitres(chemin))
+        );
+
+        const toutesLesFeatures = listesFeatures.flat();
+
+        if (toutesLesFeatures.length === 0) {
+          throw new Error(
+            "Aucun titre foncier n'a pu être chargé depuis les fichiers : " +
+            CONFIG.fichiersTitres.join(', ')
+          );
+        }
+
+        titres = {
+          type: "FeatureCollection",
+          features: toutesLesFeatures
+        };
+
+        coucheCommunes = L.geoJSON(dataCommunes, {
+         style: { color: "transparent", fillOpacity: 0 }
+        }).addTo(map);
+
+        coucheBande = L.geoJSON(bande,{
+          style:{ color:"red", weight:3 }
+        }).addTo(map);
+
+        // Affichage initial : tous les titres, avant toute sélection
+        filtrerEtAfficherTitres();
+
+        remplirRegions();
+
+      } catch (err) {
+        afficherErreur(err.message);
+      }
+
+    }
+
+    function afficherErreur(message) {
+      resultat.innerHTML = `<p id="erreur">❌ Erreur : ${message}</p>`;
+    }
+
+    function remplirRegions() {
+      const regions = dataRegions.features
+        .map(f => ({
+          id:  f.properties[CONFIG.champId],
+          nom: f.properties[CONFIG.champNom]
+        }))
+        .sort((a, b) => a.nom.localeCompare(b.nom));
+
+      selectRegion.innerHTML = '<option value="">-- Choisir une région --</option>';
+      regions.forEach(r => {
+        const option = document.createElement('option');
+        option.value = r.id;
+        option.textContent = r.nom;
+        selectRegion.appendChild(option);
+      });
+
+      selectRegion.disabled = false;
+    }
+
+    // Détermine la zone géographique (géométrie) correspondant au niveau
+    // de sélection le plus précis actuellement choisi.
+    // Renvoie null si rien n'est sélectionné (= pas de filtre = tout afficher)
+    function zoneSelectionnee() {
+      const regionId   = selectRegion.value;
+      const provinceId = selectProvince.value;
+      const communeId  = selectCommune.value;
+
+      if (communeId) {
+        return dataCommunes.features.find(f => f.properties[CONFIG.champId] === communeId) || null;
+      }
+
+      if (provinceId) {
+        const nbSeg = provinceId.split('-').length;
+        const communesDansProvince = dataCommunes.features.filter(
+          f => codeParent(f.properties[CONFIG.champId], nbSeg) === provinceId
+        );
+        if (communesDansProvince.length === 0) return null;
+        try {
+          // Fusionne toutes les communes de la province en une seule géométrie
+          const fusion = turf.combine(turf.featureCollection(communesDansProvince));
+          return fusion.features[0];
+        } catch (e) {
+          console.warn("Erreur de fusion des communes pour la province :", e.message);
+          return null;
+        }
+      }
+
+      if (regionId) {
+        const region = dataRegions.features.find(f => f.properties[CONFIG.champId] === regionId);
+        return region || null;
+      }
+
+      return null; // aucune sélection -> pas de filtre
+    }
+
+    // Applique le filtre courant (région/province/commune) sur le
+    // tableau ET sur la carte, en utilisant une intersection géométrique
+    // (Turf.js) plutôt qu'une comparaison de noms de commune.
+    function filtrerEtAfficherTitres() {
+      const zone = zoneSelectionnee();
+
+      let titresFiltres;
+      if (zone === null) {
+        titresFiltres = titres.features;
+      } else {
+        titresFiltres = titres.features.filter(f => {
+          try {
+            return turf.booleanIntersects(f, zone);
+          } catch (e) {
+            // Géométrie invalide ou incompatible -> on exclut ce titre plutôt que de planter
+            console.warn("Titre ignoré (géométrie invalide) :", f.properties?.Num, e.message);
+            return false;
+          }
+        });
+      }
+
+      remplirTableTitres(titresFiltres);
+
+      if (coucheTitres) {
+        map.removeLayer(coucheTitres);
+        coucheTitres = null;
+      }
+
+      coucheTitres = L.geoJSON(
+        { type: "FeatureCollection", features: titresFiltres },
+        {
+          style: { color:"blue", fillColor:"yellow", fillOpacity:0.5, weight:1 }
+        }
+      ).addTo(map);
+
+      if (titresFiltres.length > 0) {
+        map.fitBounds(coucheTitres.getBounds());
+      }
+
+      return titresFiltres;
+    }
+
+    selectRegion.addEventListener('change', () => {
+      const regionId = selectRegion.value;
+      const region = dataRegions.features.find(
+        f => f.properties[CONFIG.champId] === regionId
+      );
+
+      if (region) {
+        const layer = L.geoJSON(region);
+        map.fitBounds(layer.getBounds());
+      }
+
+      selectProvince.innerHTML = '<option value="">-- Choisir une province --</option>';
+      selectCommune.innerHTML  = '<option value="">-- Choisir une commune --</option>';
+      selectCommune.disabled = true;
+
+      if (!regionId) {
+        selectProvince.disabled = true;
+        filtrerEtAfficherTitres();
+        return;
+      }
+
+      const nbSegmentsRegion = regionId.split('-').length;
+
+      const provinces = dataProvinces.features
+        .filter(f => codeParent(f.properties[CONFIG.champId], nbSegmentsRegion) === regionId)
+        .map(f => ({
+          id:  f.properties[CONFIG.champId],
+          nom: f.properties[CONFIG.champNom]
+        }))
+        .sort((a, b) => a.nom.localeCompare(b.nom));
+
+      provinces.forEach(p => {
+        const option = document.createElement('option');
+        option.value = p.id;
+        option.textContent = p.nom;
+        selectProvince.appendChild(option);
+      });
+
+      selectProvince.disabled = provinces.length === 0;
+
+      if (provinces.length === 0) {
+        afficherErreur("Aucune province trouvée pour cette région.");
+      }
+
+      const titresFiltres = filtrerEtAfficherTitres();
+      resultat.innerHTML = `<p><strong>${titresFiltres.length}</strong> titre(s) trouvé(s) pour cette région.</p>`;
+    });
+
+    selectProvince.addEventListener('change', () => {
+      const provinceId = selectProvince.value;
+      const province = dataProvinces.features.find(
+        f => f.properties[CONFIG.champId] === provinceId
+      );
+
+      if (province) {
+        const layer = L.geoJSON(province);
+        map.fitBounds(layer.getBounds());
+      }
+
+      selectCommune.innerHTML = '<option value="">-- Choisir une commune --</option>';
+
+      if (!provinceId) {
+        selectCommune.disabled = true;
+        filtrerEtAfficherTitres();
+        return;
+      }
+
+      const nbSegmentsProvince = provinceId.split('-').length;
+
+      const communes = dataCommunes.features
+        .filter(f => codeParent(f.properties[CONFIG.champId], nbSegmentsProvince) === provinceId)
+        .map(f => ({
+          id:  f.properties[CONFIG.champId],
+          nom: f.properties[CONFIG.champNom]
+        }))
+        .sort((a, b) => a.nom.localeCompare(b.nom));
+
+      communes.forEach(c => {
+        const option = document.createElement('option');
+        option.value = c.id;
+        option.textContent = c.nom;
+        selectCommune.appendChild(option);
+      });
+
+      selectCommune.disabled = communes.length === 0;
+
+      if (communes.length === 0) {
+        afficherErreur("Aucune commune trouvée pour cette province.");
+      }
+
+      const titresFiltres = filtrerEtAfficherTitres();
+      resultat.innerHTML = `<p><strong>${titresFiltres.length}</strong> titre(s) trouvé(s) pour cette province.</p>`;
+    });
+
+    selectCommune.addEventListener('change', () => {
+      const communeId = selectCommune.value;
+      const commune = dataCommunes.features.find(
+        f => f.properties[CONFIG.champId] === communeId
+      );
+
+      if (commune) {
+        const layer = L.geoJSON(commune);
+        map.fitBounds(layer.getBounds());
+      }
+
+      const communeNom = selectCommune.options[selectCommune.selectedIndex]?.text;
+
+      const titresFiltres = filtrerEtAfficherTitres();
+
+      if (communeId) {
+        resultat.innerHTML = `
+          <p><strong>Commune sélectionnée :</strong> ${communeNom} (ISO: ${communeId})</p>
+          <p><strong>${titresFiltres.length}</strong> titre(s) trouvé(s) dans cette commune.</p>
+        `;
+      } else {
+        resultat.innerHTML = `<p><strong>${titresFiltres.length}</strong> titre(s) trouvé(s).</p>`;
+      }
+    });
+
+    function remplirTableTitres(features){
+
+      const tbody = document.querySelector("#tableTitres tbody");
+      tbody.innerHTML = "";
+      document.getElementById("nbTitres").innerHTML =
+        "<strong>Nombre total des titres : " + features.length + "</strong>";
+
+      features.forEach(f => {
+
+        const p = f.properties;
+
+        const tr = document.createElement("tr");
+
+        tr.innerHTML = `
+            <td>${p.Nature ?? ""}</td>
+            <td>${p.Num ?? ""}</td>
+            <td>${p.indice ?? ""}</td>
+            <td>${p.Mappe ?? ""}</td>
+            <td>${p.Surf_Adop ?? ""}</td>
+            <td>${p.Nb_Bornes ?? ""}</td>
+        `;
+
+        tr.onclick = function(){
+
+          if(titreSelectionne){
+            map.removeLayer(titreSelectionne);
+          }
+
+          titreSelectionne = L.geoJSON(f,{
+            style:{
+              color:"red",
+              weight:5,
+              fillColor:"orange",
+              fillOpacity:0.7
+            }
+          }).addTo(map);
+
+          map.fitBounds(titreSelectionne.getBounds());
+
+        };
+
+        tbody.appendChild(tr);
+
+      });
+
+    }
+    function rechercherParTitre() {
+
+    const numero = inputRecherche.value.trim();
+
+    if (numero === "") {
+        rechercheMessage.textContent = "Veuillez saisir un numéro.";
+        return;
+    }
+
+    if (!titres) {
+        rechercheMessage.textContent = "Les données ne sont pas encore chargées.";
+        return;
+    }
+
+    rechercheMessage.textContent = "";
+
+    const titre = titres.features.find(f =>
+        String(f.properties.Num).trim() === numero
+    );
+
+    if (!titre) {
+        rechercheMessage.textContent = "❌ Aucun titre trouvé.";
+        return;
+    }
+
+    if (titreSelectionne) {
+        map.removeLayer(titreSelectionne);
+    }
+
+    titreSelectionne = L.geoJSON(titre,{
+        style:{
+            color:"red",
+            weight:5,
+            fillColor:"orange",
+            fillOpacity:0.7
+        }
+    }).addTo(map);
+
+    map.fitBounds(titreSelectionne.getBounds());
+
+}
+
+    chargerDonnees();
+    btnRecherche.addEventListener('click', rechercherParTitre);
+
+inputRecherche.addEventListener('keypress', (e) => {
+  if (e.key === 'Enter') {
+    rechercherParTitre();
+  }
+});
+  </script>
+
+</body>
+</html>
